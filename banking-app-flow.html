@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>banking-app — Interactive Request Execution Visualizer</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .step-active {
+      box-shadow: 0 0 0 2px var(--primary);
+    }
+    .pulse-dot {
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.25); opacity: 0.7; }
+    }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-4 sm:p-6">
+  <div class="max-w-6xl mx-auto space-y-5">
+
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--border)]">
+      <div>
+        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--foreground)]">
+          banking-app — Step-by-Step Request Flow Visualizer
+        </h1>
+        <p class="text-sm text-[var(--muted-foreground)] mt-1">
+          Pick an API scenario, then step through every method call, database query, return value, HTTP status code, and JSON payload.
+        </p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">
+          Spring Boot :8080 · JPA · MySQL
+        </span>
+      </div>
+    </header>
+
+    <!-- Scenario Tabs -->
+    <nav id="tabs" class="flex gap-2 overflow-x-auto pb-1 whitespace-nowrap" aria-label="API scenarios"></nav>
+
+    <!-- Active Scenario Summary Bar -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+        <span id="http-method" class="px-2.5 py-1 rounded-md text-xs font-bold font-mono"></span>
+        <code id="endpoint-url" class="text-xs sm:text-sm font-mono text-[var(--code-foreground)] break-all"></code>
+        <span id="status-badge" class="px-2.5 py-1 rounded-full text-xs font-semibold font-mono"></span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-prev" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--content)] disabled:opacity-40 cursor-pointer">
+          Prev
+        </button>
+        <button id="btn-play" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 cursor-pointer">
+          Play Flow
+        </button>
+        <button id="btn-next" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--content)] disabled:opacity-40 cursor-pointer">
+          Next
+        </button>
+        <button id="btn-reset" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--content)] cursor-pointer">
+          Reset
+        </button>
+      </div>
+    </section>
+
+    <!-- Progress Indicator -->
+    <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)] px-1">
+      <span id="scenario-desc"></span>
+      <span id="step-counter" class="font-mono tabular-nums shrink-0 ml-3"></span>
+    </div>
+
+    <!-- Main Layout: Call Chain Timeline + Active Step Inspector -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+      <!-- Left: Visual Swimlane / Call Stack -->
+      <section class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+          <h2 class="text-sm font-semibold">Method Call Chain (Click any step)</h2>
+          <div class="flex flex-wrap gap-1.5 text-xs text-[var(--muted-foreground)]">
+            <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">Client</span>
+            <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">Controller</span>
+            <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">Service</span>
+            <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">JPA / DB</span>
+            <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">Return</span>
+          </div>
+        </div>
+        <div id="flow-steps" class="space-y-2"></div>
+      </section>
+
+      <!-- Right: Step Detail + Request/Response JSON -->
+      <section class="lg:col-span-5 space-y-4">
+
+        <!-- Current Step Details -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+            <span id="detail-layer" class="px-2.5 py-0.5 rounded-full text-xs font-semibold"></span>
+            <span id="detail-dir" class="text-xs font-mono text-[var(--muted-foreground)]"></span>
+          </div>
+          <div>
+            <div id="detail-class" class="text-xs text-[var(--muted-foreground)] font-mono"></div>
+            <h3 id="detail-method" class="text-sm sm:text-base font-semibold font-mono text-[var(--foreground)] mt-0.5 break-all"></h3>
+          </div>
+          <p id="detail-explain" class="text-sm text-[var(--foreground)] leading-relaxed"></p>
+          <div id="detail-return-wrap" class="p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs font-semibold text-[var(--muted-foreground)] mb-1">Returns / Effect</div>
+            <code id="detail-return" class="text-xs font-mono text-[var(--code-foreground)] break-all"></code>
+          </div>
+        </div>
+
+        <!-- Request & Response JSON Cards -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+            <h2 class="text-sm font-semibold">Postman Request JSON</h2>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">Content-Type: application/json</span>
+          </div>
+          <pre id="req-json" class="text-xs font-mono p-3 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--code-foreground)] m-0 overflow-x-auto"></pre>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between pb-2 border-b border-[var(--border)]">
+            <h2 class="text-sm font-semibold">Postman Response JSON</h2>
+            <span id="res-status-pill" class="px-2 py-0.5 rounded-full text-xs font-mono font-semibold"></span>
+          </div>
+          <pre id="res-json" class="text-xs font-mono p-3 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--code-foreground)] m-0 overflow-x-auto"></pre>
+        </div>
+
+      </section>
+    </div>
+
+    <!-- Legend / Architecture Quick View -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4">
+      <h2 class="text-sm font-semibold mb-3">Big Picture Layer Path</h2>
+      <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+        <span class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">1. Postman (HTTP Request)</span>
+        <span class="text-[var(--muted-foreground)]">→</span>
+        <span class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">2. @RestController</span>
+        <span class="text-[var(--muted-foreground)]">→</span>
+        <span class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">3. @Service (Business + Fraud + OTP)</span>
+        <span class="text-[var(--muted-foreground)]">→</span>
+        <span class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">4. JpaRepository</span>
+        <span class="text-[var(--muted-foreground)]">→</span>
+        <span class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">5. MySQL (banking_db)</span>
+        <span class="text-[var(--muted-foreground)]">→</span>
+        <span class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">6. DTO + ResponseEntity</span>
+        <span class="text-[var(--muted-foreground)]">→</span>
+        <span class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)]">7. JSON + HTTP Status</span>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    const SCENARIOS = [
+      {
+        id: "create-account",
+        label: "1. Create Account",
+        method: "POST",
+        url: "http://localhost:8080/api/v1/accounts",
+        statusCode: 201,
+        statusText: "201 Created",
+        statusType: "success",
+        description: "Initial state: user enters account details in Postman and saves a new bank account in MySQL.",
+        requestJson: `{
+  "accountHolderName": "Asha",
+  "email": "asha@example.com",
+  "phone": "9876543210",
+  "accountType": "SAVINGS",
+  "initialDeposit": 10000
+}`,
+        responseJson: `{
+  "id": "a1b2c3d4-...",
+  "accountNumber": "004819273645",
+  "accountHolderName": "Asha",
+  "email": "asha@example.com",
+  "phone": "9876543210",
+  "accountType": "SAVINGS",
+  "accountStatus": "ACTIVE",
+  "balance": 10000.00,
+  "dailyTransactionLimit": 100000,
+  "createdAt": "2027-01-02T11:30:00"
+}`,
+        steps: [
+          {
+            layer: "Client",
+            dir: "REQUEST →",
+            cls: "Postman",
+            method: "POST /api/v1/accounts",
+            explain: "User enters JSON body in Postman and clicks Send. Spring MVC parses JSON into CreateAccountRequest using Jackson.",
+            ret: "CreateAccountRequest Java object"
+          },
+          {
+            layer: "Controller",
+            dir: "CALL →",
+            cls: "AccountController",
+            method: "createAccount(@Valid @RequestBody CreateAccountRequest request)",
+            explain: "@Valid checks @NotBlank, @Email, @NotNull, and @Positive rules. If invalid, Spring jumps directly to GlobalExceptionHandler (400 Bad Request).",
+            ret: "Calls accountService.createAccount(request)"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "AccountService",
+            method: "createAccount(request)",
+            explain: "Business logic starts. Checks if email is already registered, creates Account entity, sets status = ACTIVE, and assigns daily limit (100000 for SAVINGS, 500000 otherwise).",
+            ret: "Prepares Account entity"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountRepository → MySQL",
+            method: "existsByEmail(email) & existsByAccountNumber(num)",
+            explain: "Hibernate runs SELECT queries to verify email uniqueness and ensures the generated 12-digit random accountNumber does not collide.",
+            ret: "boolean false (safe to create)"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountRepository → MySQL",
+            method: "save(account)",
+            explain: "Hibernate runs INSERT INTO accounts (...) and auto-generates UUID id and createdAt timestamp.",
+            ret: "Saved Account entity"
+          },
+          {
+            layer: "Service",
+            dir: "← RETURN",
+            cls: "AccountService",
+            method: "mapToResponse(savedAccount)",
+            explain: "Converts the database Entity into AccountResponse DTO so the API returns a clean response object.",
+            ret: "AccountResponse DTO → AccountController"
+          },
+          {
+            layer: "Return",
+            dir: "← RESPONSE",
+            cls: "AccountController → Postman",
+            method: "ResponseEntity.status(HttpStatus.CREATED).body(response)",
+            explain: "Jackson converts AccountResponse DTO back into JSON and sends it to Postman with HTTP 201 Created.",
+            ret: "HTTP 201 Created + JSON body"
+          }
+        ]
+      },
+      {
+        id: "clean-transfer",
+        label: "2. Clean Transfer",
+        method: "POST",
+        url: "http://localhost:8080/api/v1/transactions/transfer",
+        statusCode: 201,
+        statusText: "201 Created",
+        statusType: "success",
+        description: "Normal transfer (e.g. ₹500 out of ₹10,000) passes all 3 fraud checks and completes immediately.",
+        requestJson: `{
+  "senderAccountNumber": "004819273645",
+  "receiverAccountNumber": "009182736455",
+  "amount": 500,
+  "description": "Lunch split"
+}`,
+        responseJson: `{
+  "id": "tx-9876-...",
+  "senderAccountNumber": "004819273645",
+  "receiverAccountNumber": "009182736455",
+  "amount": 500,
+  "type": "TRANSFER",
+  "status": "COMPLETED",
+  "description": "Lunch split",
+  "failureReason": null,
+  "referenceNumber": "f47ac10b-...",
+  "otpExpiresAt": null,
+  "otpVerified": false,
+  "message": "Transfer completed successfully",
+  "createdAt": "2027-01-02T11:32:00",
+  "completedAt": "2027-01-02T11:32:00"
+}`,
+        steps: [
+          {
+            layer: "Client",
+            dir: "REQUEST →",
+            cls: "Postman",
+            method: "POST /api/v1/transactions/transfer",
+            explain: "User sends senderAccountNumber, receiverAccountNumber, amount (500), and description.",
+            ret: "TransferRequest DTO"
+          },
+          {
+            layer: "Controller",
+            dir: "CALL →",
+            cls: "TransactionController",
+            method: "transfer(@Valid @RequestBody TransferRequest request)",
+            explain: "Validates JSON fields and delegates to TransactionService.transfer(request).",
+            ret: "Calls transactionService.transfer(request)"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "TransactionService → AccountService",
+            method: "findAccountEntity(sender) & findAccountEntity(receiver)",
+            explain: "Inside @Transactional: checks sender != receiver, both accounts exist, both are ACTIVE, and sender balance >= 500.",
+            ret: "Sender (₹10,000) & Receiver Account entities"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "FraudDetectionService",
+            method: "checkTransaction(senderAcc, 500, 10000)",
+            explain: "Runs 3 JPA rules using balance BEFORE deduction: (1) velocity count in last 60s <= 5, (2) amount <= 3x avg completed transfer, (3) 500 <= 90% of 10000 (9000).",
+            ret: "FraudCheckResult(fraud = false, reason = null)"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountService → AccountRepository",
+            method: "deductBalance(sender, 500) & creditBalance(receiver, 500)",
+            explain: "Subtracts 500 from sender (new balance ₹9,500) and adds 500 to receiver. Both saved via UPDATE accounts.",
+            ret: "Both balances updated atomically"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "TransactionRepository → MySQL",
+            method: "save(transaction) [status = COMPLETED]",
+            explain: "INSERT INTO transactions with status COMPLETED and completedAt timestamp.",
+            ret: "Saved Transaction entity"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "NotificationService → NotificationRepository",
+            method: "sendTransactionCompleted(sender, receiver, 500)",
+            explain: "Saves 2 rows in notifications table (DEBIT ALERT for sender, CREDIT ALERT for receiver) and logs them to console.",
+            ret: "2 notifications saved"
+          },
+          {
+            layer: "Return",
+            dir: "← RESPONSE",
+            cls: "TransactionController → Postman",
+            method: "ResponseEntity.status(HttpStatus.CREATED).body(dto)",
+            explain: "Commits @Transactional changes to MySQL and returns TransactionResponse JSON with status COMPLETED.",
+            ret: "HTTP 201 Created + JSON body"
+          }
+        ]
+      },
+      {
+        id: "suspicious-transfer",
+        label: "3. Suspicious Transfer (OTP)",
+        method: "POST",
+        url: "http://localhost:8080/api/v1/transactions/transfer",
+        statusCode: 201,
+        statusText: "201 Created",
+        statusType: "warning",
+        description: "Amount ₹5,000 exceeds 3x average (₹500 × 3 = ₹1,500). Money is held and a 6-digit OTP is saved in MySQL.",
+        requestJson: `{
+  "senderAccountNumber": "004819273645",
+  "receiverAccountNumber": "009182736455",
+  "amount": 5000,
+  "description": "Big transfer"
+}`,
+        responseJson: `{
+  "id": "tx-5544-...",
+  "senderAccountNumber": "004819273645",
+  "receiverAccountNumber": "009182736455",
+  "amount": 5000,
+  "type": "TRANSFER",
+  "status": "PENDING_VERIFICATION",
+  "description": "Big transfer",
+  "failureReason": "Unusual transaction amount (exceeds 3.0x your average)",
+  "referenceNumber": "c29ab112-...",
+  "otpExpiresAt": "2027-01-02T11:36:00",
+  "otpVerified": false,
+  "message": "Suspicious transaction detected. OTP sent! Check console logs or GET /api/v1/notifications/account/004819273645",
+  "createdAt": "2027-01-02T11:34:00",
+  "completedAt": null
+}`,
+        steps: [
+          {
+            layer: "Client",
+            dir: "REQUEST →",
+            cls: "Postman",
+            method: "POST /api/v1/transactions/transfer",
+            explain: "User tries to transfer ₹5,000 after a normal ₹500 transfer.",
+            ret: "TransferRequest DTO"
+          },
+          {
+            layer: "Controller",
+            dir: "CALL →",
+            cls: "TransactionController",
+            method: "transfer(request)",
+            explain: "Validates body and calls TransactionService.transfer(request).",
+            ret: "Calls transactionService.transfer(request)"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "FraudDetectionService",
+            method: "checkTransaction(senderAcc, 5000, 9500)",
+            explain: "Queries past COMPLETED transfers from MySQL. Avg = 500, threshold = 500 × 3.0 = 1500. Since 5000 > 1500, Rule 2 triggers!",
+            ret: "FraudCheckResult(fraud = true, reason = \"Unusual transaction amount...\")"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountService → AccountRepository",
+            method: "deductBalance(senderAcc, 5000)",
+            explain: "Money is deducted from sender and HELD (receiver is NOT credited yet!).",
+            ret: "Sender balance updated (held)"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "TransactionService",
+            method: "generateOtp()",
+            explain: "Generates a random 6-digit OTP (e.g. \"482913\") with SecureRandom and sets otpExpiresAt = now + 2 minutes.",
+            ret: "otp = \"482913\""
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "TransactionRepository → MySQL",
+            method: "save(transaction) [status = PENDING_VERIFICATION]",
+            explain: "Stores otpCode, otpExpiresAt, failureReason, and status PENDING_VERIFICATION in transactions table (no Redis needed!).",
+            ret: "Saved Transaction entity"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "FraudDetectionService → FraudAlertRepository",
+            method: "saveFraudAlert(txId, senderAcc, 5000, reason)",
+            explain: "Inserts a row into fraud_alerts table with status PENDING_OTP so it appears in GET /api/v1/fraud/alerts.",
+            ret: "Saved FraudAlert row"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "NotificationService → NotificationRepository",
+            method: "sendOtpAlert(senderAcc, txId, 5000, \"482913\", reason, 2)",
+            explain: "Saves OTP message in notifications table AND prints it in IDE console so user can test in Postman.",
+            ret: "OTP available in console & GET /notifications/account/{acc}"
+          },
+          {
+            layer: "Return",
+            dir: "← RESPONSE",
+            cls: "TransactionController → Postman",
+            method: "ResponseEntity.status(HttpStatus.CREATED).body(dto)",
+            explain: "Returns HTTP 201 Created with status PENDING_VERIFICATION and helpful instructions to verify OTP.",
+            ret: "HTTP 201 Created (OTP hidden from response JSON)"
+          }
+        ]
+      },
+      {
+        id: "otp-correct",
+        label: "4. Verify OTP (Correct)",
+        method: "POST",
+        url: "http://localhost:8080/api/v1/transactions/tx-5544-.../verify?otp=482913",
+        statusCode: 200,
+        statusText: "200 OK",
+        statusType: "success",
+        description: "User reads the 6-digit OTP from console or notifications API and submits the matching OTP before expiry.",
+        requestJson: `// No JSON body needed
+// Path Variable: transactionId = "tx-5544-..."
+// Query Parameter: otp = "482913"`,
+        responseJson: `{
+  "id": "tx-5544-...",
+  "senderAccountNumber": "004819273645",
+  "receiverAccountNumber": "009182736455",
+  "amount": 5000.00,
+  "type": "TRANSFER",
+  "status": "COMPLETED",
+  "description": "Big transfer",
+  "failureReason": null,
+  "referenceNumber": "c29ab112-...",
+  "otpExpiresAt": "2027-01-02T11:36:00",
+  "otpVerified": true,
+  "message": "OTP verified! Transfer completed successfully",
+  "createdAt": "2027-01-02T11:34:00",
+  "completedAt": "2027-01-02T11:34:45"
+}`,
+        steps: [
+          {
+            layer: "Client",
+            dir: "REQUEST →",
+            cls: "Postman",
+            method: "POST /api/v1/transactions/{id}/verify?otp=482913",
+            explain: "User sends transactionId as @PathVariable and otp as @RequestParam.",
+            ret: "HTTP POST request"
+          },
+          {
+            layer: "Controller",
+            dir: "CALL →",
+            cls: "TransactionController",
+            method: "verifyOtp(transactionId, otp)",
+            explain: "Extracts URL parameters and calls transactionService.verifyOtp(transactionId, otp).",
+            ret: "Calls service"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "TransactionRepository → MySQL",
+            method: "findById(transactionId)",
+            explain: "Loads the held transaction with its stored otpCode and otpExpiresAt.",
+            ret: "Transaction [PENDING_VERIFICATION]"
+          },
+          {
+            layer: "Service",
+            dir: "CHECK",
+            cls: "TransactionService",
+            method: "Verify status, expiry & otp match",
+            explain: "Confirms status == PENDING_VERIFICATION, current time <= otpExpiresAt, and \"482913\".equals(transaction.getOtpCode()).",
+            ret: "OTP is VALID!"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountService → AccountRepository",
+            method: "creditBalance(receiverAcc, 5000)",
+            explain: "Releases held money and adds ₹5,000 to the receiver account.",
+            ret: "Receiver balance updated"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "TransactionRepository & FraudAlertRepository",
+            method: "save(tx [COMPLETED, otpCode=null, otpVerified=true])",
+            explain: "Clears otpCode for security, marks transaction COMPLETED, and updates fraud_alerts status to VERIFIED.",
+            ret: "Updated rows in MySQL"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "NotificationService",
+            method: "sendTransactionCompleted(sender, receiver, 5000)",
+            explain: "Saves debit & credit alerts in notifications table and prints them to console.",
+            ret: "Alerts logged & saved"
+          },
+          {
+            layer: "Return",
+            dir: "← RESPONSE",
+            cls: "TransactionController → Postman",
+            method: "ResponseEntity.ok(dto)",
+            explain: "Returns HTTP 200 OK with final COMPLETED JSON.",
+            ret: "HTTP 200 OK + JSON body"
+          }
+        ]
+      },
+      {
+        id: "otp-wrong",
+        label: "5. Verify OTP (Wrong)",
+        method: "POST",
+        url: "http://localhost:8080/api/v1/transactions/tx-5544-.../verify?otp=000000",
+        statusCode: 200,
+        statusText: "200 OK (FLAGGED)",
+        statusType: "error",
+        description: "Wrong OTP triggers security protection: sender account is BLOCKED, ₹5,000 is refunded, and transaction is FLAGGED.",
+        requestJson: `// No JSON body needed
+// Path Variable: transactionId = "tx-5544-..."
+// Query Parameter: otp = "000000"  (wrong OTP)`,
+        responseJson: `{
+  "id": "tx-5544-...",
+  "senderAccountNumber": "004819273645",
+  "receiverAccountNumber": "009182736455",
+  "amount": 5000.00,
+  "type": "TRANSFER",
+  "status": "FLAGGED",
+  "failureReason": "Wrong OTP entered - transaction cancelled, account blocked and amount refunded",
+  "otpVerified": false,
+  "message": "Wrong OTP entered - transaction cancelled, account blocked and amount refunded"
+}`,
+        steps: [
+          {
+            layer: "Client",
+            dir: "REQUEST →",
+            cls: "Postman",
+            method: "POST /api/v1/transactions/{id}/verify?otp=000000",
+            explain: "User enters an incorrect OTP before expiry.",
+            ret: "HTTP POST request"
+          },
+          {
+            layer: "Service",
+            dir: "CHECK",
+            cls: "TransactionService",
+            method: "!otp.equals(transaction.getOtpCode())",
+            explain: "OTP does NOT match the stored 6-digit code in MySQL.",
+            ret: "Enters WRONG OTP branch"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountService → AccountRepository",
+            method: "blockAccount(senderAcc)",
+            explain: "Updates sender accountStatus to BLOCKED so no further transfers can happen until unblocked.",
+            ret: "Sender account BLOCKED"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountService → AccountRepository",
+            method: "creditBalance(senderAcc, 5000)",
+            explain: "Refunds the held ₹5,000 right back to the sender account.",
+            ret: "Sender balance restored"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "TransactionRepository & FraudAlertRepository",
+            method: "status = FLAGGED, otpCode = null, alert = BLOCKED",
+            explain: "Marks transaction FLAGGED, clears otpCode, and updates fraud_alerts row status to BLOCKED.",
+            ret: "Both tables updated"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "NotificationService",
+            method: "sendFraudAlert(...) & sendRefundAlert(...)",
+            explain: "Creates 2 alerts in notifications table (account blocked + refund processed) and logs them.",
+            ret: "2 alerts saved"
+          },
+          {
+            layer: "Return",
+            dir: "← RESPONSE",
+            cls: "TransactionController → Postman",
+            method: "ResponseEntity.ok(dto)",
+            explain: "Returns HTTP 200 OK showing status FLAGGED and explaining block + refund. Tip: call PUT /api/v1/accounts/{acc}/unblock to re-enable it.",
+            ret: "HTTP 200 OK + FLAGGED JSON"
+          }
+        ]
+      },
+      {
+        id: "payment",
+        label: "6. Payment Complete",
+        method: "POST",
+        url: "http://localhost:8080/api/v1/payments/pay-101/complete",
+        statusCode: 200,
+        statusText: "200 OK",
+        statusType: "success",
+        description: "After POST /api/v1/payments creates a CREATED order (201), calling /complete credits the account directly.",
+        requestJson: `// Step A first: POST /api/v1/payments -> 201 Created
+// { "accountNumber": "004819273645", "amount": 2000, "description": "Add money" }
+// Step B: POST /api/v1/payments/{paymentId}/complete (no body)`,
+        responseJson: `{
+  "paymentId": "pay-101",
+  "orderId": "ORDER_8f1c2e9a4b7d",
+  "paymentReferenceId": "PAY_3d7a1c5e8f20",
+  "accountNumber": "004819273645",
+  "amount": 2000.00,
+  "currency": "INR",
+  "status": "COMPLETED",
+  "description": "Add money",
+  "failureReason": null,
+  "createdAt": "2027-01-02T11:38:00",
+  "updatedAt": "2027-01-02T11:38:15"
+}`,
+        steps: [
+          {
+            layer: "Client",
+            dir: "REQUEST →",
+            cls: "Postman",
+            method: "POST /api/v1/payments/{paymentId}/complete",
+            explain: "Simulates successful Razorpay payment callback — no external keys or webhooks required.",
+            ret: "paymentId path variable"
+          },
+          {
+            layer: "Controller",
+            dir: "CALL →",
+            cls: "PaymentController",
+            method: "completePayment(paymentId)",
+            explain: "Calls paymentService.completePayment(paymentId).",
+            ret: "Calls service"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "PaymentRepository → MySQL",
+            method: "findById(paymentId)",
+            explain: "Fetches payment record and ensures status is CREATED or PENDING.",
+            ret: "Payment entity"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "PaymentRepository → MySQL",
+            method: "save(payment) [status = COMPLETED]",
+            explain: "Generates PAY_... reference ID, sets status = COMPLETED and updatedAt timestamp.",
+            ret: "Updated Payment entity"
+          },
+          {
+            layer: "JPA / DB",
+            dir: "SQL →",
+            cls: "AccountService → AccountRepository",
+            method: "creditBalance(accountNumber, 2000)",
+            explain: "Directly adds ₹2,000 to the user's account balance inside the same @Transactional method.",
+            ret: "Balance credited"
+          },
+          {
+            layer: "Service",
+            dir: "CALL →",
+            cls: "NotificationService",
+            method: "sendPaymentCompleted(accountNumber, 2000, refId)",
+            explain: "Saves PAYMENT SUCCESSFUL notification in MySQL and prints it to console.",
+            ret: "Notification saved"
+          },
+          {
+            layer: "Return",
+            dir: "← RESPONSE",
+            cls: "PaymentController → Postman",
+            method: "ResponseEntity.ok(paymentResponse)",
+            explain: "Returns HTTP 200 OK with full PaymentResponse JSON.",
+            ret: "HTTP 200 OK + JSON body"
+          }
+        ]
+      },
+      {
+        id: "error-flow",
+        label: "7. Error Handling (400/404)",
+        method: "POST",
+        url: "http://localhost:8080/api/v1/transactions/transfer",
+        statusCode: 400,
+        statusText: "400 Bad Request",
+        statusType: "error",
+        description: "When a business rule fails (e.g. insufficient funds) or ID is missing (404), GlobalExceptionHandler returns clean JSON.",
+        requestJson: `{
+  "senderAccountNumber": "004819273645",
+  "receiverAccountNumber": "009182736455",
+  "amount": 999999,
+  "description": "Too big"
+}`,
+        responseJson: `{
+  "timestamp": "2027-01-02T11:40:00",
+  "status": 400,
+  "error": "Insufficient funds for account: 004819273645"
+}`,
+        steps: [
+          {
+            layer: "Client",
+            dir: "REQUEST →",
+            cls: "Postman",
+            method: "POST /api/v1/transactions/transfer",
+            explain: "User tries to send ₹999,999 when account balance is only ₹10,000.",
+            ret: "TransferRequest DTO"
+          },
+          {
+            layer: "Service",
+            dir: "CHECK",
+            cls: "TransactionService",
+            method: "if (sender.getBalance().compareTo(amount) < 0)",
+            explain: "Balance check fails before deducting anything or creating a transaction row.",
+            ret: "throws new BadRequestException(\"Insufficient funds...\")"
+          },
+          {
+            layer: "Controller",
+            dir: "CATCH",
+            cls: "GlobalExceptionHandler (@RestControllerAdvice)",
+            method: "handleBadRequest(BadRequestException ex)",
+            explain: "Automatically intercepts BadRequestException (→ 400), ResourceNotFoundException (→ 404), or validation errors (→ 400 with details map).",
+            ret: "ResponseEntity.status(400).body(errorMap)"
+          },
+          {
+            layer: "Return",
+            dir: "← RESPONSE",
+            cls: "GlobalExceptionHandler → Postman",
+            method: "JSON error object",
+            explain: "Instead of an ugly 500 stack trace, Postman receives a clean HTTP 400 JSON message with timestamp, status, and error text.",
+            ret: "HTTP 400 Bad Request + JSON error"
+          }
+        ]
+      }
+    ];
+
+    let activeScenarioIdx = 0;
+    let activeStepIdx = 0;
+    let playTimer = null;
+
+    function layerBadgeClass(layer) {
+      switch (layer) {
+        case "Client": return "bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]";
+        case "Controller": return "bg-[var(--primary)] text-[var(--primary-foreground)]";
+        case "Service": return "bg-[var(--accent)] text-[var(--foreground)] border border-[var(--border)]";
+        case "JPA / DB": return "bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]";
+        case "Return": return "bg-[var(--success)] text-[var(--background)]";
+        default: return "bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]";
+      }
+    }
+
+    function statusPillStyle(type) {
+      if (type === "success") return "background: color-mix(in srgb, var(--success) 18%, transparent); color: var(--success); border: 1px solid var(--success);";
+      if (type === "warning") return "background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); border: 1px solid var(--warning);";
+      return "background: color-mix(in srgb, var(--error) 18%, transparent); color: var(--error); border: 1px solid var(--error);";
+    }
+
+    function methodPillStyle(method) {
+      if (method === "POST") return "background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary); border: 1px solid var(--primary);";
+      return "background: color-mix(in srgb, var(--link) 18%, transparent); color: var(--link); border: 1px solid var(--link);";
+    }
+
+    function stopPlayback() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      document.getElementById("btn-play").textContent = "Play Flow";
+    }
+
+    function renderTabs() {
+      const tabsEl = document.getElementById("tabs");
+      tabsEl.innerHTML = "";
+      SCENARIOS.forEach((sc, idx) => {
+        const btn = document.createElement("button");
+        const isActive = idx === activeScenarioIdx;
+        btn.className = "px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition " +
+          (isActive
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]"
+            : "bg-[var(--card)] text-[var(--muted-foreground)] border-[var(--border)] hover:text-[var(--foreground)]");
+        btn.textContent = sc.label;
+        btn.onclick = () => {
+          stopPlayback();
+          activeScenarioIdx = idx;
+          activeStepIdx = 0;
+          render();
+        };
+        tabsEl.appendChild(btn);
+      });
+    }
+
+    function render() {
+      const sc = SCENARIOS[activeScenarioIdx];
+      const step = sc.steps[activeStepIdx];
+
+      renderTabs();
+
+      const httpEl = document.getElementById("http-method");
+      httpEl.textContent = sc.method;
+      httpEl.setAttribute("style", methodPillStyle(sc.method));
+
+      document.getElementById("endpoint-url").textContent = sc.url;
+
+      const statusEl = document.getElementById("status-badge");
+      statusEl.textContent = sc.statusText;
+      statusEl.setAttribute("style", statusPillStyle(sc.statusType));
+
+      const resPill = document.getElementById("res-status-pill");
+      resPill.textContent = sc.statusText;
+      resPill.setAttribute("style", statusPillStyle(sc.statusType));
+
+      document.getElementById("scenario-desc").textContent = sc.description;
+      document.getElementById("step-counter").textContent = `Step ${activeStepIdx + 1} / ${sc.steps.length}`;
+
+      document.getElementById("req-json").textContent = sc.requestJson;
+      document.getElementById("res-json").textContent = sc.responseJson;
+
+      // Render step chain
+      const flowEl = document.getElementById("flow-steps");
+      flowEl.innerHTML = "";
+      sc.steps.forEach((s, idx) => {
+        const isCurrent = idx === activeStepIdx;
+        const isDone = idx < activeStepIdx;
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "space-y-1.5";
+
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "w-full text-left p-3 rounded-lg border transition cursor-pointer flex items-start gap-3 " +
+          (isCurrent
+            ? "bg-[var(--background)] border-[var(--primary)] step-active"
+            : isDone
+              ? "bg-[var(--background)] border-[var(--border)] opacity-85"
+              : "bg-[var(--background)] border-[var(--border)] opacity-60 hover:opacity-100");
+
+        const num = document.createElement("div");
+        num.className = "w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 " +
+          (isCurrent
+            ? "bg-[var(--primary)] text-[var(--primary-foreground)] pulse-dot"
+            : isDone
+              ? "bg-[var(--success)] text-[var(--background)]"
+              : "bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]");
+        num.textContent = idx + 1;
+
+        const body = document.createElement("div");
+        body.className = "min-w-0 flex-1";
+        body.innerHTML = `
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded text-xs font-semibold ${layerBadgeClass(s.layer)}">${s.layer}</span>
+            <span class="text-xs font-mono text-[var(--muted-foreground)]">${s.dir}</span>
+          </div>
+          <div class="text-xs font-mono text-[var(--muted-foreground)] mt-1">${s.cls}</div>
+          <div class="text-xs sm:text-sm font-mono font-semibold text-[var(--foreground)] break-all">${s.method}</div>
+        `;
+
+        card.appendChild(num);
+        card.appendChild(body);
+        card.onclick = () => {
+          stopPlayback();
+          activeStepIdx = idx;
+          render();
+        };
+
+        wrapper.appendChild(card);
+
+        if (idx < sc.steps.length - 1) {
+          const arrow = document.createElement("div");
+          arrow.className = "pl-6 text-xs text-[var(--muted-foreground)] font-mono leading-none";
+          arrow.textContent = "↓";
+          wrapper.appendChild(arrow);
+        }
+
+        flowEl.appendChild(wrapper);
+      });
+
+      // Detail panel
+      const dl = document.getElementById("detail-layer");
+      dl.textContent = step.layer;
+      dl.className = `px-2.5 py-0.5 rounded-full text-xs font-semibold ${layerBadgeClass(step.layer)}`;
+
+      document.getElementById("detail-dir").textContent = step.dir;
+      document.getElementById("detail-class").textContent = step.cls;
+      document.getElementById("detail-method").textContent = step.method;
+      document.getElementById("detail-explain").textContent = step.explain;
+      document.getElementById("detail-return").textContent = step.ret;
+
+      // Button states
+      document.getElementById("btn-prev").disabled = activeStepIdx === 0;
+      document.getElementById("btn-next").disabled = activeStepIdx === sc.steps.length - 1;
+    }
+
+    document.getElementById("btn-prev").onclick = () => {
+      stopPlayback();
+      if (activeStepIdx > 0) { activeStepIdx--; render(); }
+    };
+
+    document.getElementById("btn-next").onclick = () => {
+      stopPlayback();
+      const sc = SCENARIOS[activeScenarioIdx];
+      if (activeStepIdx < sc.steps.length - 1) { activeStepIdx++; render(); }
+    };
+
+    document.getElementById("btn-reset").onclick = () => {
+      stopPlayback();
+      activeStepIdx = 0;
+      render();
+    };
+
+    document.getElementById("btn-play").onclick = () => {
+      if (playTimer) {
+        stopPlayback();
+        return;
+      }
+      const sc = SCENARIOS[activeScenarioIdx];
+      if (activeStepIdx >= sc.steps.length - 1) activeStepIdx = 0;
+      document.getElementById("btn-play").textContent = "Pause";
+      render();
+      playTimer = setInterval(() => {
+        const cur = SCENARIOS[activeScenarioIdx];
+        if (activeStepIdx < cur.steps.length - 1) {
+          activeStepIdx++;
+          render();
+        } else {
+          stopPlayback();
+        }
+      }, 1500);
+    };
+
+    render();
+  </script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      spring:
+  application:
+    name: banking-app
+
+  datasource:
+    # Automatically creates 'banking_db' in MySQL if it does not exist
+    url: jdbc:mysql://localhost:3306/banking_db?createDatabaseIfNotExist=true
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:root123}
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+server:
+  port: 8080
+
+# Fraud detection rules (simple & configurable)
+fraud:
+  max-transactions-per-minute: 5
+  suspicious-amount-multiplier: 3.0
+  max-balance-percentage: 0.90
+
+# OTP settings (stored in MySQL, no Redis needed)
+otp:
+  expiry-minutes: 2
